@@ -24,11 +24,11 @@ try{saved=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}')||{};}catch(e){}
 try{if(!saved.chapter)saved=JSON.parse(sessionStorage.getItem(SAVE_KEY)||'{}')||{};}catch(e){}
 try{const carried=new URLSearchParams(location.hash.slice(1)).get('checkpoint');if(carried){const s=JSON.parse(carried);if(Number.isInteger(s.chapter)&&s.chapter>=1&&s.chapter<=CAMPAIGN.length)saved=s;}}catch(e){}
 const num=(v,d,min,max)=>Number.isFinite(v)?Math.max(min,Math.min(max,Math.floor(v))):d;
-const chapter=num(saved.chapter,1,1,CAMPAIGN.length),level=CAMPAIGN[chapter-1],isFinal=chapter===CAMPAIGN.length;
+const chapter=num(saved.chapter,1,1,CAMPAIGN.length),level=CAMPAIGN[chapter-1],isFinal=chapter===CAMPAIGN.length,testMode=saved.test===true;
 const magSize=chapter>=13?18:chapter>=9?16:chapter>=5?14:12,weaponDamage=chapter>=13?3:chapter>=5?2:1,weaponName=chapter>=13?'Field repeater':chapter>=9?'Patrol carbine':chapter>=5?'Upgraded sidearm':'Sidearm';
 const CHAPTER_DELAY=30;let transitionTime=0,transitionDeadline=0,transitioning=false,chapterCleared=false;
-function checkpoint(state){const data=JSON.stringify(state);try{localStorage.setItem(SAVE_KEY,data);}catch(e){}try{sessionStorage.setItem(SAVE_KEY,data);}catch(e){}}
-function clearCampaign(){try{localStorage.removeItem(SAVE_KEY);}catch(e){}try{sessionStorage.removeItem(SAVE_KEY);}catch(e){}const url=new URL(location.href);url.hash='';url.searchParams.delete('chapter');url.searchParams.set('build','9');location.replace(url.href);}
+function checkpoint(state){if(state.test)return;const data=JSON.stringify(state);try{localStorage.setItem(SAVE_KEY,data);}catch(e){}try{sessionStorage.setItem(SAVE_KEY,data);}catch(e){}}
+function clearCampaign(){if(testMode){returnToCampaign();return;}try{localStorage.removeItem(SAVE_KEY);}catch(e){}try{sessionStorage.removeItem(SAVE_KEY);}catch(e){}const url=new URL(location.href);url.hash='';url.searchParams.delete('chapter');url.searchParams.set('build','10');location.replace(url.href);}
 const scene=new T.Scene();scene.background=new T.Color(0x515d5b);scene.fog=new T.FogExp2(0x586764,.026);
 const palettes=[[0x515d5b,0x586764],[0x414d50,0x60777a],[0x655a4f,0x72645a],[0x574f5a,0x655869],[0x394c43,0x526c5a],[0x686d64,0x7c8174],[0x292927,0x484239],[0x252c30,0x39474a],[0x4a4e5a,0x70758a],[0x3b5752,0x78978d],[0x3a3f47,0x56606d],[0x4a646b,0x74939d],[0x4b535a,0x68757f],[0x493c3b,0x70574e],[0x3b4658,0x63788b]];
 scene.background.setHex(palettes[chapter-1][0]);scene.fog.color.setHex(palettes[chapter-1][1]);scene.fog.density=chapter===7||chapter===8?.034:.026;
@@ -425,9 +425,9 @@ function doReload(){if(reload>0||ammo===magSize||reserve===0)return;reload=1.05;
 function heal(){if(med&&hp<100&&!ended){med--;hp=Math.min(100,hp+45);notify('Health restored');}}
 function advance(){
  if(!chapterCleared||isFinal||transitioning)return;transitioning=true;
- const state={chapter:chapter+1,hp,ammo,reserve,med,auto,speed,totalKills:num(saved.totalKills,0,0,99999)+kills,totalLoot:num(saved.totalLoot,0,0,99999)+loot.filter(l=>l.got).length};
+ const state={chapter:chapter+1,hp,ammo,reserve,med,auto,speed,...(testMode?{test:true,returnCheckpoint:saved.returnCheckpoint||{chapter:1}}:{}),totalKills:num(saved.totalKills,0,0,99999)+kills,totalLoot:num(saved.totalLoot,0,0,99999)+loot.filter(l=>l.got).length};
  checkpoint(state);
- const url=new URL(location.href);url.searchParams.set('build','9');url.searchParams.set('chapter',String(state.chapter));url.hash=new URLSearchParams({checkpoint:JSON.stringify(state)}).toString();
+ const url=new URL(location.href);url.searchParams.set('build','10');url.searchParams.set('chapter',String(state.chapter));url.hash=new URLSearchParams({checkpoint:JSON.stringify(state)}).toString();
  location.replace(url.href);
 }
 function end(win){
@@ -452,13 +452,38 @@ if(target){soundKind('hit');target.hp-=weaponDamage;target.hit=.36;target.torso.
   const lethal=target.hp<=0;impact(target,lethal);
   if(lethal){target.active=false;target.fall=0;kills++;if(kills%5===0)reserve+=3;}
 }}
+function navigateCheckpoint(state){
+ if(transitioning)return;transitioning=true;
+ const url=new URL(location.href);url.searchParams.set('build','10');url.searchParams.set('chapter',String(state.chapter));url.searchParams.set('nav',String(Date.now()));url.hash=new URLSearchParams({checkpoint:JSON.stringify(state)}).toString();location.replace(url.href);
+}
+function entryCheckpoint(){
+ const c=testMode?(saved.returnCheckpoint||{chapter:1}):saved;
+ const stage=num(c.chapter,chapter,1,CAMPAIGN.length);
+ return {chapter:stage,hp:num(c.hp,100,1,100),ammo:num(c.ammo,stage>=13?18:stage>=9?16:stage>=5?14:12,0,18),reserve:num(c.reserve,24,0,9999),med:num(c.med,2,0,999),auto:c.auto!==false,speed:[1,2,4].includes(c.speed)?c.speed:1,totalKills:num(c.totalKills,0,0,99999),totalLoot:num(c.totalLoot,0,0,99999)};
+}
+function goTest(target){
+ if(!Number.isInteger(target)||target<1||target>CAMPAIGN.length)return;
+ const state={chapter:target,hp:100,ammo:target>=13?18:target>=9?16:target>=5?14:12,reserve:60,med:4,auto,speed,test:true,returnCheckpoint:entryCheckpoint(),totalKills:0,totalLoot:0};
+ navigateCheckpoint(state);
+}
+function returnToCampaign(){navigateCheckpoint(entryCheckpoint());}
+function openChapterPicker(){
+ if(transitioning)return;
+ const wasPaused=paused,previousResult=ended;paused=true;
+ $('overlay').classList.add('open');
+ $('modal').innerHTML='<h2>Choose a chapter</h2><p>Test any location with fresh supplies. Your regular campaign checkpoint is preserved.</p><label class="chapter-picker-label" for="chapterselect">Chapter</label><select id="chapterselect" class="chapter-picker">'+CAMPAIGN.map((c,i)=>'<option value="'+(i+1)+'" '+(i+1===chapter?'selected':'')+'>'+String(i+1).padStart(2,'0')+' · '+c.name+'</option>').join('')+'</select><footer><button id="launchchapter" class="active">Load chapter</button>'+(testMode?'<button id="returncampaign">Return to campaign</button>':'')+'<button id="cancelchapter">Cancel</button></footer>';
+ $('launchchapter').onclick=()=>goTest(Number($('chapterselect').value));
+ if(testMode)$('returncampaign').onclick=returnToCampaign;
+ $('cancelchapter').onclick=()=>{if(previousResult){if(chapterCleared)showModal(isFinal?'Campaign complete':'Chapter '+chapter+' complete',isFinal?'All chapters completed.':'Next: '+CAMPAIGN[chapter].name+'.',true);else showModal('Signal lost','Retry this chapter from its entry checkpoint.',true);}else{$('overlay').classList.remove('open');paused=wasPaused;}};
+}
 function showModal(title,body,result=false){
  $('overlay').classList.add('open');
  const next=result&&chapterCleared&&!isFinal;
  const totalKills=num(saved.totalKills,0,0,99999)+kills,totalLoot=num(saved.totalLoot,0,0,99999)+loot.filter(l=>l.got).length;
  $('modal').innerHTML='<h2>'+title+'</h2><p>'+body+'</p>'+
- (result?'<div class="slots"><div class="slot">'+level.parts+'<b>'+fuses+'/3</b></div><div class="slot">Threats cleared<b>'+(chapterCleared&&isFinal?totalKills:kills)+'</b></div><div class="slot">Items recovered<b>'+(chapterCleared&&isFinal?totalLoot:loot.filter(l=>l.got).length+'/'+loot.length)+'</b></div><div class="slot">Campaign<b>'+chapter+'/15</b></div></div><footer>'+(next?'<button id="nextchapter" class="active">Continue to Chapter '+(chapter+1)+'</button>'+('<span id="nextcount" role="status">Next chapter in '+CHAPTER_DELAY+' seconds…</span>'):'<button id="restart" class="active">'+(chapterCleared?'New campaign':'Retry chapter')+'</button>')+'</footer>':
+ (result?'<div class="slots"><div class="slot">'+level.parts+'<b>'+fuses+'/3</b></div><div class="slot">Threats cleared<b>'+(chapterCleared&&isFinal?totalKills:kills)+'</b></div><div class="slot">Items recovered<b>'+(chapterCleared&&isFinal?totalLoot:loot.filter(l=>l.got).length+'/'+loot.length)+'</b></div><div class="slot">Campaign<b>'+chapter+'/15</b></div></div><footer>'+(next?'<button id="nextchapter" class="active">Continue to Chapter '+(chapter+1)+'</button>'+('<span id="nextcount" role="status">Next chapter in '+CHAPTER_DELAY+' seconds…</span>'):'<button id="restart" class="active">'+(chapterCleared?(testMode?'Return to campaign':'New campaign'):'Retry chapter')+'</button>')+'<button id="resultchapters">Chapters</button></footer>':
  '<div class="slots"><div class="slot">'+weaponName+'<b>'+ammo+'/'+magSize+'</b></div><div class="slot">Reserve rounds<b>'+reserve+'</b></div><div class="slot">Medkits<b>'+med+'</b></div><div class="slot">'+level.parts+'<b>'+fuses+'/3</b></div></div><footer><button id="usemed">Use medkit</button><button id="closebag" class="active">Resume</button><button id="restart">Restart chapter</button><button id="newcampaign">New campaign</button></footer>');
+ if(result)$('resultchapters').onclick=openChapterPicker;
  if(next){$('nextchapter').onclick=advance;}
  else if(result){$('restart').onclick=()=>chapterCleared?clearCampaign():location.reload();}
  else{$('restart').onclick=()=>location.reload();$('newcampaign').onclick=()=>{if(window.confirm('Restart the entire 15-chapter campaign?'))clearCampaign();};$('closebag').onclick=()=>{$('overlay').classList.remove('open');paused=false;};$('usemed').onclick=()=>{heal();showModal('Field inventory','Manage your supplies.');};}
@@ -499,5 +524,5 @@ const targetFov=combatTime>0?48:60;
 camera.fov+=(targetFov-camera.fov)*(1-Math.pow(.016,real));camera.updateProjectionMatrix();
 for(let i=0;i<mistCount;i++){mistCoords[i*3]+=real*.35;if(mistCoords[i*3]>36)mistCoords[i*3]=-36;mistCoords[i*3+2]+=real*.10;if(mistCoords[i*3+2]>26)mistCoords[i*3+2]=-64;}mistGeo.attributes.position.needsUpdate=true;for(let l of lanterns)l.o.intensity=l.base*(.92+.08*Math.sin(now*.004+l.phase));
 renderer.render(scene,camera);requestAnimationFrame(frame);}
-$('chapterlabel').textContent='CHAPTER '+String(chapter).padStart(2,'0')+' / 15 · '+level.name.toUpperCase();$('maplabel').textContent='AREA MAP';$('weaponlabel').textContent=weaponName;$('speed').textContent=speed+'×';setAuto(auto);$('hp').textContent=hp;$('ammo').textContent=ammo;$('reserve').textContent='/ '+reserve;camera.position.set(-1,3.2,26);radar();requestAnimationFrame(frame);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});window.__gameStatus=()=>({chapter,level:level.name,chapterCleared,transitioning,transitionTime,terminalReady,hp,ammo,reserve,med,kills,fuses,auto,paused,ended,loot:{collected:loot.filter(l=>l.got).length,total:loot.length,remaining:loot.filter(l=>!l.got).map(l=>l.type)},combat:{particles:hitParticles.length,fallen:foes.filter(e=>!e.active).length,muzzle:flash.visible},pos:{x:pos.x,z:pos.z}});
+$('chapterlabel').textContent=(testMode?'TEST · ':'')+'CHAPTER '+String(chapter).padStart(2,'0')+' / 15 · '+level.name.toUpperCase()+' ▾';$('chapterlabel').onclick=openChapterPicker;$('maplabel').textContent='AREA MAP';$('weaponlabel').textContent=weaponName;$('speed').textContent=speed+'×';setAuto(auto);$('hp').textContent=hp;$('ammo').textContent=ammo;$('reserve').textContent='/ '+reserve;camera.position.set(-1,3.2,26);radar();requestAnimationFrame(frame);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});window.__gameStatus=()=>({chapter,level:level.name,testMode,chapterCleared,transitioning,transitionTime,terminalReady,hp,ammo,reserve,med,kills,fuses,auto,paused,ended,loot:{collected:loot.filter(l=>l.got).length,total:loot.length,remaining:loot.filter(l=>!l.got).map(l=>l.type)},combat:{particles:hitParticles.length,fallen:foes.filter(e=>!e.active).length,muzzle:flash.visible},pos:{x:pos.x,z:pos.z}});
 })();
