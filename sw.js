@@ -1,4 +1,4 @@
-const CACHE='plass-horror-v8';const ASSETS=['./','./index.html','./campaign.html','./game-campaign-v8.js','./three.min.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const CACHE='plass-horror-v9';const ASSETS=['./','./index.html','./campaign.html','./game-campaign-v9.js','./three.min.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(u=>new Request(u,{cache:'reload'})))));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(a=>Promise.all(a.filter(k=>k.startsWith('plass-horror-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==self.location.origin)return;
