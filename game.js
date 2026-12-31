@@ -52,15 +52,58 @@ function person(enemy=false){let root=new T.Group(), body=new T.Group();root.add
 box(.65,.8,.38,uniform,0,1.38,0,body);box(.58,.23,.38,M.pants,0,.93,0,body);ball(.245,M.skin,0,2.04,0,body);let hair=ball(.25,M.hair,0,2.12,.025,body);hair.scale.set(1,.65,1);
 if(!enemy){box(.48,.63,.24,M.wood,0,1.42,.3,body);box(.08,.7,.07,M.trim,-.23,1.42,.23,body);box(.08,.7,.07,M.trim,.23,1.42,.23,body);}
 let arms=[],legs=[];for(let side of [-1,1]){let arm=new T.Group();body.add(arm);arm.position.set(side*.4,1.66,0);box(.22,.56,.25,uniform,0,-.25,0,arm);ball(.115,M.skin,0,-.59,0,arm);arms.push(arm);let leg=new T.Group();leg.position.set(side*.17,.95,0);body.add(leg);box(.27,.69,.29,M.pants,0,-.36,0,leg);box(.28,.24,.47,M.boots,0,-.8,-.07,leg);legs.push(leg);}
-if(!enemy){box(.13,.16,.37,M.metal,0,-.58,-.15,arms[1]);}
-return {root,body,arms,legs,phase:0,enemy};}
-function animate(p,walking,dt,attack=false){p.phase+=dt*(walking?8:2);let sw=walking?Math.sin(p.phase)*.58:0;p.legs[0].rotation.x=sw;p.legs[1].rotation.x=-sw;p.arms[0].rotation.x=attack?-1.48:-sw*.6;p.arms[1].rotation.x=attack?-1.48:sw*.6-.25;p.body.position.y=walking?Math.abs(Math.sin(p.phase))*.045:0;}
+let muzzle=null,torso=body.children[0];
+if(!enemy){
+  // The barrel follows the arm in the same local direction as the extended forearm.
+  box(.17,.34,.19,M.trim,0,-.74,-.08,arms[1]);
+  box(.15,.38,.12,M.metal,0,-.80,-.16,arms[1]);
+  box(.15,.13,.22,M.trim,0,-.58,.01,arms[1]);
+  muzzle=new T.Object3D();muzzle.position.set(0,-1.01,-.16);arms[1].add(muzzle);
+}else{torso.material=torso.material.clone();}
+return {root,body,arms,legs,phase:0,enemy,muzzle,torso,hit:0,fall:0};}
+function animate(p,walking,dt,attack=false){p.phase+=dt*(walking?8:2);let sw=walking?Math.sin(p.phase)*.58:0;p.legs[0].rotation.x=sw;p.legs[1].rotation.x=-sw;const aim=attack?1.43:0;
+p.arms[0].rotation.x=attack?aim:-sw*.6;p.arms[1].rotation.x=attack?aim:sw*.6-.25;
+p.arms[0].rotation.z=attack&&!p.enemy?.24:0;p.arms[1].rotation.z=attack&&!p.enemy?-.08:0;
+p.body.position.y=walking?Math.abs(Math.sin(p.phase))*.045:0;}
 const player=person();const pos=player.root.position;pos.set(0,0,20);let facing=Math.PI, hp=100,ammo=12,reserve=60,med=2,kills=0,fuses=0,auto=true,speed=1,paused=false,ended=false,clock=0,shot=0,reload=0,dam=0,toastTime=0,fireHeld=false,firePulse=0;const keys=new Set();
 const foes=[];const spawn=[[-3,8],[4,-2],[-3,-11],[2,-17],[-4,-25],[4,-32],[-2,-40],[3,-45],[-3,-54]];
 for(let i=0;i<spawn.length;i++){let p=person(true);p.root.position.set(spawn[i][0],0,spawn[i][1]);foes.push({...p,hp:2,home:p.root.position.clone(),cool:0,active:true});}
 const loot=[];function pickup(x,z,type){let g=new T.Group();g.position.set(x,.15,z);scene.add(g);let m=type==='fuse'?new T.MeshStandardMaterial({color:0xe6c878,emissive:0xcc8d38,emissiveIntensity:1}):type==='med'?mat(0xb0d2a9):mat(0xa5aeb4);box(.6,.32,.46,m,0,.25,0,g);box(.08,.35,.47,M.trim,0,.25,0,g);let ring=mesh(new T.TorusGeometry(.65,.035,5,24),m,0,.03,0,g,false);ring.rotation.x=Math.PI/2;loot.push({g,x,z,type,got:false});}
 pickup(-3,2,'fuse');pickup(3,-20,'fuse');pickup(-3,-42,'fuse');pickup(3,11,'ammo');pickup(-3,-9,'med');pickup(3,-34,'ammo');pickup(2,-50,'med');
-const tracerMat=new T.LineBasicMaterial({color:0xffd584});let tracer=null;const exit=new T.Vector3(0,0,-59);
+const tracerMat=new T.LineBasicMaterial({color:0xffd584,transparent:true,opacity:.63});let tracer=null;const exit=new T.Vector3(0,0,-59);
+const flash=new T.Group();scene.add(flash);flash.visible=false;
+const flashCore=mesh(new T.IcosahedronGeometry(.19,0),new T.MeshBasicMaterial({color:0xfff2b0}),0,0,0,flash,false);
+const flashOuter=mesh(new T.IcosahedronGeometry(.30,0),new T.MeshBasicMaterial({color:0xff9d2d,transparent:true,opacity:.72}),0,0,0,flash,false);
+flashOuter.scale.set(1,1,1.8);
+const flashLight=new T.PointLight(0xffaa42,0,5);scene.add(flashLight);
+const hitGeo=new T.IcosahedronGeometry(.095,0),hitMat=new T.MeshBasicMaterial({color:0xad1f23});
+const hitBright=new T.MeshBasicMaterial({color:0xe04439});
+const stainMat=new T.MeshBasicMaterial({color:0x68181a,transparent:true,opacity:.8,depthWrite:false});
+const hitParticles=[];let muzzleTime=0,combatTime=0,lastShotHit=false;
+function impact(target,lethal){
+  const ep=target.root.position;
+  // Stylized, non-graphic red impact particles travel outward from the torso.
+  for(let i=0;i<15;i++){
+    const particle=mesh(hitGeo,i%3===0?hitBright:hitMat,ep.x+range(-.16,.16),1.36+range(-.2,.2),ep.z+range(-.16,.16),scene,false);
+    particle.scale.setScalar(range(.7,1.7));
+    const vel=new T.Vector3(range(-1.8,1.8),range(.9,2.6),range(-1.8,1.8));
+    hitParticles.push({particle,vel,life:range(.55,.95),maxLife:.95});
+  }
+  if(lethal){
+    const stain=mesh(new T.CircleGeometry(.59,14),stainMat,ep.x,.038,ep.z,scene,false);
+    stain.rotation.x=-Math.PI/2;stain.scale.set(1.25,.72,1);stain.rotation.z=range(0,Math.PI);
+  }
+}
+function updateCombatEffects(dt){
+  for(let i=hitParticles.length-1;i>=0;i--){
+    const p=hitParticles[i];p.life-=dt;
+    if(p.life<=0){scene.remove(p.particle);hitParticles.splice(i,1);continue;}
+    p.vel.y-=5.4*dt;p.particle.position.addScaledVector(p.vel,dt);
+    p.particle.position.y=Math.max(.06,p.particle.position.y);
+    p.particle.scale.multiplyScalar(Math.max(.92,1-dt*.17));
+  }
+  combatTime=Math.max(0,combatTime-dt);
+}
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);const angle=(a,b)=>Math.atan2(b.x-a.x,b.z-a.z);
 function notify(s){$('toast').textContent=s;$('toast').classList.add('show');toastTime=1.6;}
 function setAuto(v){auto=v;$('auto').classList.toggle('active',v);$('auto').textContent=v?'▶ Autoplay':'Manual';}
@@ -69,25 +112,50 @@ function collect(){let p=loot.filter(l=>!l.got&&dist(l,pos)<2.15).sort((a,b)=>di
 function doReload(){if(reload>0||ammo===12||reserve===0)return;reload=1.05;notify('Reloading');}
 function heal(){if(med&&hp<100&&!ended){med--;hp=Math.min(100,hp+45);notify('Health restored');}}
 function end(win){ended=true;paused=true;showModal(win?'Extraction complete':'Signal lost',win?'All three relay fuses recovered. You escaped Blackwater Hollow.':'The village overwhelmed the expedition. Try again or watch a new autoplay run.',true);}
-function fire(){if(shot>0||reload>0||ended||paused)return;if(ammo===0){doReload();return;}ammo--;shot=.29;firePulse=.1;let target=foes.filter(e=>e.active&&dist(e.root.position,pos)<24).sort((a,b)=>dist(a.root.position,pos)-dist(b.root.position,pos)).find(e=>Math.abs(Math.atan2(Math.sin(angle(pos,e.root.position)-facing),Math.cos(angle(pos,e.root.position)-facing)))<.44);
-let origin=new T.Vector3(pos.x,1.55,pos.z);let dest=target?target.root.position.clone().add(new T.Vector3(0,1.3,0)):new T.Vector3(pos.x+Math.sin(facing)*18,1.55,pos.z+Math.cos(facing)*18);if(tracer){scene.remove(tracer);tracer.geometry.dispose();}tracer=new T.Line(new T.BufferGeometry().setFromPoints([origin,dest]),tracerMat);scene.add(tracer);
-if(target){target.hp--;target.root.scale.setScalar(.94);if(target.hp<=0){target.active=false;target.root.visible=false;kills++;if(kills%3===0)reserve+=6;}}}
+function fire(){if(shot>0||reload>0||ended||paused)return;if(ammo===0){doReload();return;}ammo--;shot=.50;firePulse=.16;muzzleTime=.13;combatTime=.65;let target=foes.filter(e=>e.active&&dist(e.root.position,pos)<24).sort((a,b)=>dist(a.root.position,pos)-dist(b.root.position,pos)).find(e=>Math.abs(Math.atan2(Math.sin(angle(pos,e.root.position)-facing),Math.cos(angle(pos,e.root.position)-facing)))<.44);
+player.root.rotation.y=facing+Math.PI;
+animate(player,false,0,true);
+player.root.updateMatrixWorld(true);
+const origin=player.muzzle.getWorldPosition(new T.Vector3());
+flash.position.copy(origin);flash.rotation.y=facing;flash.visible=true;flashLight.position.copy(origin);flashLight.intensity=5;
+let dest=target?target.root.position.clone().add(new T.Vector3(0,1.3,0)):new T.Vector3(pos.x+Math.sin(facing)*18,1.55,pos.z+Math.cos(facing)*18);if(tracer){scene.remove(tracer);tracer.geometry.dispose();}tracer=new T.Line(new T.BufferGeometry().setFromPoints([origin,dest]),tracerMat);scene.add(tracer);
+lastShotHit=!!target;
+if(target){target.hp--;target.hit=.36;target.torso.material.emissive.setHex(0xc52222);target.torso.material.emissiveIntensity=.78;
+  const lethal=target.hp<=0;impact(target,lethal);
+  if(lethal){target.active=false;target.fall=0;kills++;if(kills%3===0)reserve+=6;}
+}}
 function showModal(title,body,result=false){$('overlay').classList.add('open');$('modal').innerHTML='<h2>'+title+'</h2><p>'+body+'</p>'+(result?'<div class="slots"><div class="slot">Fuses<b>'+fuses+'/3</b></div><div class="slot">Threats cleared<b>'+kills+'</b></div></div><footer><button id="restart" class="active">New expedition</button></footer>':'<div class="slots"><div class="slot">Sidearm<b>'+ammo+'/12</b></div><div class="slot">Reserve rounds<b>'+reserve+'</b></div><div class="slot">Medkits<b>'+med+'</b></div><div class="slot">Relay fuses<b>'+fuses+'/3</b></div></div><footer><button id="usemed">Use medkit</button><button id="closebag" class="active">Resume</button><button id="restart">Restart</button></footer>');$('restart').onclick=()=>location.reload();if(!result){$('closebag').onclick=()=>{$('overlay').classList.remove('open');paused=false;};$('usemed').onclick=()=>{heal();showModal('Field inventory','Manage your supplies.');};}}
 $('auto').onclick=()=>setAuto(!auto);$('speed').onclick=()=>{speed=speed===1?2:speed===2?4:1;$('speed').textContent=speed+'×';};$('pause').onclick=()=>{if(ended)return;paused=!paused;$('pause').textContent=paused?'Resume':'Pause';};$('bag').onclick=()=>{if(ended)return;paused=true;showModal('Field inventory','Manage your supplies.');};$('reload').onclick=doReload;$('heal').onclick=heal;$('interact').onclick=collect;$('fire').onpointerdown=e=>{e.preventDefault();setAuto(false);fireHeld=true;fire();$('fire').setPointerCapture(e.pointerId);};$('fire').onpointerup=$('fire').onpointercancel=()=>fireHeld=false;
 const keymap={ArrowUp:'w',ArrowDown:'s',ArrowLeft:'a',ArrowRight:'d',' ':' '};addEventListener('keydown',e=>{let k=keymap[e.key]||e.key.toLowerCase();if(['w','a','s','d',' '].includes(k)){e.preventDefault();setAuto(false);keys.add(k);}if(k==='r')doReload();if(k==='h')heal();if(k==='e')collect();});addEventListener('keyup',e=>keys.delete(keymap[e.key]||e.key.toLowerCase()));addEventListener('blur',()=>{keys.clear();fireHeld=false;});
 document.querySelectorAll('[data-key]').forEach(b=>{b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);setAuto(false);keys.add(b.dataset.key);};b.onpointerup=b.onpointercancel=()=>keys.delete(b.dataset.key);});
 let drag=null;renderer.domElement.onpointerdown=e=>{setAuto(false);drag=e.clientX;renderer.domElement.setPointerCapture(e.pointerId);};renderer.domElement.onpointermove=e=>{if(drag!==null){facing-=(e.clientX-drag)*.009;drag=e.clientX;}};renderer.domElement.onpointerup=renderer.domElement.onpointercancel=()=>drag=null;
 const map=$('map'),ctx=map.getContext('2d');function radar(){const tx=x=>90+x*1.65,tz=z=>128+z*1.9;ctx.fillStyle='#18251e';ctx.fillRect(0,0,180,180);ctx.fillStyle='#39443a';ctx.fillRect(tx(-5),tz(-64),16.5,170);for(const z of [-13,-38])ctx.fillRect(tx(-34),tz(z-3),112,11);ctx.fillStyle='#697368';for(const h of houseData)ctx.fillRect(tx(h.x-h.w/2),tz(h.z-h.d/2),h.w*1.65,h.d*1.9);for(const l of loot.filter(l=>!l.got&&l.type==='fuse')){ctx.fillStyle='#e8c677';ctx.fillRect(tx(l.x)-3,tz(l.z)-3,6,6);}ctx.fillStyle=fuses===3?'#8dd7a0':'#888';ctx.fillRect(tx(0)-6,tz(-60)-2,12,4);for(const e of foes.filter(e=>e.active)){ctx.fillStyle='#ca7768';ctx.beginPath();ctx.arc(tx(e.root.position.x),tz(e.root.position.z),2.5,0,7);ctx.fill();}ctx.fillStyle='#e9f0da';ctx.beginPath();ctx.arc(tx(pos.x),tz(pos.z),4,0,7);ctx.fill();}
-let last=performance.now();function update(dt){clock+=dt;shot=Math.max(0,shot-dt);if(toastTime>0){toastTime-=dt;if(toastTime<=0)$('toast').classList.remove('show');}if(firePulse>0){firePulse-=dt;if(firePulse<=0&&tracer){scene.remove(tracer);tracer.geometry.dispose();tracer=null;}}if(reload>0){reload-=dt;if(reload<=0){let n=Math.min(12-ammo,reserve);ammo+=n;reserve-=n;reload=0;}}
+let last=performance.now();function update(dt){clock+=dt;updateCombatEffects(dt);shot=Math.max(0,shot-dt);if(toastTime>0){toastTime-=dt;if(toastTime<=0)$('toast').classList.remove('show');}if(firePulse>0){firePulse-=dt;if(firePulse<=0&&tracer){scene.remove(tracer);tracer.geometry.dispose();tracer=null;}}if(reload>0){reload-=dt;if(reload<=0){let n=Math.min(12-ammo,reserve);ammo+=n;reserve-=n;reload=0;}}
 let walking=false,activity='Exploring Blackwater Hollow';if(auto){if(hp<58&&med)heal();let enemy=nearestEnemy(),distance=enemy?dist(enemy.root.position,pos):99;let l=loot.filter(l=>!l.got&&l.type==='fuse').sort((a,b)=>dist(a,pos)-dist(b,pos))[0];let target=l||exit;if(ammo===0&&reserve)doReload();if(enemy&&distance<15&&ammo+reserve>0){facing=angle(pos,enemy.root.position);fire();activity='Engaging approaching hostile';if(distance<3.6){move(pos,-Math.sin(facing)*2.5*dt,-Math.cos(facing)*2.5*dt);walking=true;}}else{facing=angle(pos,target);move(pos,Math.sin(facing)*3.8*dt,Math.cos(facing)*3.8*dt);walking=true;activity=l?'Searching for relay fuse':'Moving toward extraction gate';}collect();}
 else{let forward=(keys.has('w')?1:0)-(keys.has('s')?1:0),side=(keys.has('d')?1:0)-(keys.has('a')?1:0);if(forward||side){let n=Math.hypot(forward,side);move(pos,(Math.sin(facing)*forward-Math.cos(facing)*side)/n*3.8*dt,(Math.cos(facing)*forward+Math.sin(facing)*side)/n*3.8*dt);walking=true;}if(fireHeld||keys.has(' '))fire();if(loot.some(l=>!l.got&&dist(l,pos)<2.15))activity='Supply nearby — press Collect';}
-player.root.rotation.y=facing+Math.PI;animate(player,walking,dt,shot>.14);
-for(let e of foes){if(!e.active)continue;let ep=e.root.position,d=dist(ep,pos);e.cool=Math.max(0,e.cool-dt);let chase=d<19;let target=chase?pos:{x:e.home.x+Math.sin(clock*.4+e.home.z)*1.2,z:e.home.z+Math.cos(clock*.35+e.home.x)*1.1};let a=angle(ep,target),walk=chase?d>1.4:dist(ep,target)>.3;if(walk){let step=(chase?1.7:.7)*dt;move(ep,Math.sin(a)*step,Math.cos(a)*step);}e.root.rotation.y=a+Math.PI;animate(e,walk,dt,chase&&d<2);e.root.scale.lerp(new T.Vector3(1,1,1),.1);if(d<1.7&&e.cool===0){hp=Math.max(0,hp-9);e.cool=1.0;dam=.5;if(hp===0){end(false);break;}}}
+player.root.rotation.y=facing+Math.PI;animate(player,walking,dt,combatTime>0||shot>0);
+if(combatTime>0&&shot>.42)player.arms[1].rotation.x+=.19*(shot-.42)/.08;
+if(combatTime>0&&!reload)activity=lastShotHit?'Firing at hostile · Hit confirmed':'Firing sidearm';
+for(let e of foes){
+if(!e.active){
+  e.fall=Math.min(1,e.fall+dt*2.2);e.root.rotation.x=-Math.PI/2*(1-Math.pow(1-e.fall,3));
+  e.body.position.y=0;e.arms[0].rotation.x=.4;e.arms[1].rotation.x=.3;
+  e.torso.material.emissiveIntensity=0;continue;
+}
+e.hit=Math.max(0,e.hit-dt);e.torso.material.emissiveIntensity=e.hit>0?.78*(e.hit/.36):0;
+let ep=e.root.position,d=dist(ep,pos);e.cool=Math.max(0,e.cool-dt);let chase=d<19;let target=chase?pos:{x:e.home.x+Math.sin(clock*.4+e.home.z)*1.2,z:e.home.z+Math.cos(clock*.35+e.home.x)*1.1};let a=angle(ep,target),walk=chase?d>1.4:dist(ep,target)>.3;if(walk&&e.hit<.22){let step=(chase?1.7:.7)*dt;move(ep,Math.sin(a)*step,Math.cos(a)*step);}e.root.rotation.y=a+Math.PI;animate(e,walk&&e.hit<.22,dt,chase&&d<2);e.body.rotation.x=e.hit>0?-.28*(e.hit/.36):0;e.body.rotation.z=e.hit>0?.14*Math.sin(e.hit*19):0;e.root.scale.lerp(new T.Vector3(1,1,1),.1);if(d<1.7&&e.cool===0){hp=Math.max(0,hp-9);e.cool=1.0;dam=.5;if(hp===0){end(false);break;}}}
 loot.forEach(l=>{if(!l.got){l.g.rotation.y=clock*.7;l.g.position.y=.12+Math.sin(clock*2+l.z)*.09;}});
 if(fuses===3&&dist(pos,exit)<2.8&&!ended)end(true);
 dam=Math.max(0,dam-dt);$('damage').style.opacity=dam*1.3;$('hp').textContent=hp;$('healthbar').style.width=hp+'%';$('ammo').textContent=ammo;$('reserve').textContent='/ '+reserve;$('heals').textContent='Medkits: '+med;$('kills').textContent='Threats cleared: '+kills;$('activity').textContent=reload?'Reloading…':activity;$('objective').textContent=fuses===3?'Reach the north gate':'Restore the relay';$('mission').textContent=fuses===3?'The exit is open. Reach the gate.':'Recover relay fuses · '+fuses+'/3';[...$('progress').children].forEach((i,k)=>i.classList.toggle('done',k<fuses));radar();
 }
 function frame(now){let real=Math.min((now-last)/1000,.12);last=now;if(!paused&&!ended){let n=Math.max(1,Math.ceil(real*speed/.04));for(let i=0;i<n;i++)if(!ended)update(real*speed/n);}
-let sx=Math.sin(facing),sz=Math.cos(facing);let desired=new T.Vector3(pos.x-sx*5.8-sz*1.25,3.25,pos.z-sz*5.8+sx*1.25);camera.position.lerp(desired,1-Math.pow(.002,real));let look=new T.Vector3(pos.x+sx*7-sz*.55,1.7,pos.z+sz*7+sx*.55);camera.lookAt(look);renderer.render(scene,camera);requestAnimationFrame(frame);}
-camera.position.set(-1,3.2,26);radar();requestAnimationFrame(frame);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});window.__gameStatus=()=>({hp,ammo,reserve,med,kills,fuses,auto,paused,ended,pos:{x:pos.x,z:pos.z}});
+let sx=Math.sin(facing),sz=Math.cos(facing);let desired=new T.Vector3(pos.x-sx*5.8-sz*1.25,3.25,pos.z-sz*5.8+sx*1.25);camera.position.lerp(desired,1-Math.pow(.002,real));let look=new T.Vector3(pos.x+sx*7-sz*.55,1.7,pos.z+sz*7+sx*.55);camera.lookAt(look);
+// Render-time effects remain visible even on accelerated autoplay.
+muzzleTime=Math.max(0,muzzleTime-real);
+if(muzzleTime>0){flash.visible=true;player.root.updateMatrixWorld(true);flash.position.copy(player.muzzle.getWorldPosition(new T.Vector3()));flashLight.position.copy(flash.position);flashLight.intensity=4*muzzleTime/.13;flash.scale.setScalar(.8+muzzleTime/.13*.55);}
+else{flash.visible=false;flashLight.intensity=0;}
+const targetFov=combatTime>0?53:62;
+camera.fov+=(targetFov-camera.fov)*(1-Math.pow(.016,real));camera.updateProjectionMatrix();
+renderer.render(scene,camera);requestAnimationFrame(frame);}
+camera.position.set(-1,3.2,26);radar();requestAnimationFrame(frame);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});window.__gameStatus=()=>({hp,ammo,reserve,med,kills,fuses,auto,paused,ended,combat:{particles:hitParticles.length,fallen:foes.filter(e=>!e.active).length,muzzle:flash.visible},pos:{x:pos.x,z:pos.z}});
 })();
