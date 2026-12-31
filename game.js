@@ -20,13 +20,15 @@ const CAMPAIGN=[
 ['Last Signal','landing','Signal transmitters','Rescue landing zone']
 ].map(([name,theme,parts,exit])=>({name,theme,parts,exit}));
 const SAVE_KEY='plass-horror-campaign-v1';let saved={};
-try{saved=JSON.parse(localStorage.getItem(SAVE_KEY)||sessionStorage.getItem(SAVE_KEY)||'{}')||{};}catch(e){}
+try{saved=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}')||{};}catch(e){}
+try{if(!saved.chapter)saved=JSON.parse(sessionStorage.getItem(SAVE_KEY)||'{}')||{};}catch(e){}
+try{const carried=new URLSearchParams(location.hash.slice(1)).get('checkpoint');if(carried){const s=JSON.parse(carried);if(Number.isInteger(s.chapter)&&s.chapter>=1&&s.chapter<=CAMPAIGN.length)saved=s;}}catch(e){}
 const num=(v,d,min,max)=>Number.isFinite(v)?Math.max(min,Math.min(max,Math.floor(v))):d;
 const chapter=num(saved.chapter,1,1,CAMPAIGN.length),level=CAMPAIGN[chapter-1],isFinal=chapter===CAMPAIGN.length;
 const magSize=chapter>=13?18:chapter>=9?16:chapter>=5?14:12,weaponDamage=chapter>=13?3:chapter>=5?2:1,weaponName=chapter>=13?'Field repeater':chapter>=9?'Patrol carbine':chapter>=5?'Upgraded sidearm':'Sidearm';
 let transitionTime=0,transitioning=false,chapterCleared=false;
-function checkpoint(state){try{localStorage.setItem(SAVE_KEY,JSON.stringify(state));}catch(e){try{sessionStorage.setItem(SAVE_KEY,JSON.stringify(state));}catch(err){}}}
-function clearCampaign(){try{localStorage.removeItem(SAVE_KEY);sessionStorage.removeItem(SAVE_KEY);}catch(e){}location.reload();}
+function checkpoint(state){const data=JSON.stringify(state);try{localStorage.setItem(SAVE_KEY,data);}catch(e){}try{sessionStorage.setItem(SAVE_KEY,data);}catch(e){}}
+function clearCampaign(){try{localStorage.removeItem(SAVE_KEY);}catch(e){}try{sessionStorage.removeItem(SAVE_KEY);}catch(e){}const url=new URL(location.href);url.hash='';url.searchParams.delete('chapter');url.searchParams.set('build','7');location.replace(url.href);}
 const scene=new T.Scene();scene.background=new T.Color(0x515d5b);scene.fog=new T.FogExp2(0x586764,.026);
 const palettes=[[0x515d5b,0x586764],[0x414d50,0x60777a],[0x655a4f,0x72645a],[0x574f5a,0x655869],[0x394c43,0x526c5a],[0x686d64,0x7c8174],[0x292927,0x484239],[0x252c30,0x39474a],[0x4a4e5a,0x70758a],[0x3b5752,0x78978d],[0x3a3f47,0x56606d],[0x4a646b,0x74939d],[0x4b535a,0x68757f],[0x493c3b,0x70574e],[0x3b4658,0x63788b]];
 scene.background.setHex(palettes[chapter-1][0]);scene.fog.color.setHex(palettes[chapter-1][1]);scene.fog.density=chapter===7||chapter===8?.034:.026;
@@ -264,15 +266,17 @@ function doReload(){if(reload>0||ammo===magSize||reserve===0)return;reload=1.05;
 function heal(){if(med&&hp<100&&!ended){med--;hp=Math.min(100,hp+45);notify('Health restored');}}
 function advance(){
  if(!chapterCleared||isFinal||transitioning)return;transitioning=true;
- checkpoint({chapter:chapter+1,hp,ammo,reserve,med,auto,speed,totalKills:num(saved.totalKills,0,0,99999)+kills,totalLoot:num(saved.totalLoot,0,0,99999)+loot.filter(l=>l.got).length});
- location.reload();
+ const state={chapter:chapter+1,hp,ammo,reserve,med,auto,speed,totalKills:num(saved.totalKills,0,0,99999)+kills,totalLoot:num(saved.totalLoot,0,0,99999)+loot.filter(l=>l.got).length};
+ checkpoint(state);
+ const url=new URL(location.href);url.searchParams.set('build','7');url.searchParams.set('chapter',String(state.chapter));url.hash=new URLSearchParams({checkpoint:JSON.stringify(state)}).toString();
+ location.replace(url.href);
 }
 function end(win){
  if(ended)return;
  ended=true;paused=true;chapterCleared=win;
  if(win&&!isFinal){
   showModal('Chapter '+chapter+' complete','Next: '+CAMPAIGN[chapter].name+'. Your remaining health and supplies carry forward.',true);
-  if(auto)transitionTime=2.6;
+  if(auto){transitionTime=2.6;setTimeout(advance,2800);}
  }else if(win){showModal('Campaign complete','You restored the last signal and reached extraction after 15 chapters.',true);}
  else showModal('Signal lost','The expedition was overwhelmed. Retry this chapter from its entry checkpoint.',true);
 }
@@ -306,7 +310,7 @@ let drag=null;renderer.domElement.onpointerdown=e=>{setAuto(false);drag=e.client
 const map=$('map'),ctx=map.getContext('2d');function radar(){const tx=x=>90+x*1.65,tz=z=>128+z*1.9;ctx.fillStyle='#18251e';ctx.fillRect(0,0,180,180);ctx.fillStyle='#39443a';ctx.fillRect(tx(-5),tz(-64),16.5,170);for(const z of [-13,-38])ctx.fillRect(tx(-34),tz(z-3),112,11);ctx.fillStyle='#697368';for(const h of houseData)ctx.fillRect(tx(h.x-h.w/2),tz(h.z-h.d/2),h.w*1.65,h.d*1.9);for(const l of loot.filter(l=>!l.got)){ctx.fillStyle=l.type==='fuse'?'#e8c677':l.type==='ammo'?'#b3c7d3':'#acd6a5';ctx.fillRect(tx(l.x)-3,tz(l.z)-3,6,6);}if(!terminalReady&&fuses===3){ctx.fillStyle='#f9d076';ctx.fillRect(tx(terminalPoint.x)-4,tz(terminalPoint.z)-4,8,8);}ctx.fillStyle=fuses===3&&terminalReady?'#8dd7a0':'#888';ctx.fillRect(tx(0)-6,tz(-60)-2,12,4);for(const e of foes.filter(e=>e.active)){ctx.fillStyle='#ca7768';ctx.beginPath();ctx.arc(tx(e.root.position.x),tz(e.root.position.z),2.5,0,7);ctx.fill();}ctx.fillStyle='#e9f0da';ctx.beginPath();ctx.arc(tx(pos.x),tz(pos.z),4,0,7);ctx.fill();}
 let last=performance.now();function update(dt){clock+=dt;updateCombatEffects(dt);shot=Math.max(0,shot-dt);if(toastTime>0){toastTime-=dt;if(toastTime<=0)$('toast').classList.remove('show');}if(firePulse>0){firePulse-=dt;if(firePulse<=0&&tracer){scene.remove(tracer);tracer.geometry.dispose();tracer=null;}}if(reload>0){reload-=dt;if(reload<=0){let n=Math.min(magSize-ammo,reserve);ammo+=n;reserve-=n;reload=0;}}
 let walking=false,activity='Exploring '+level.name;if(auto){if(hp<58&&med)heal();let enemy=nearestEnemy(),distance=enemy?dist(enemy.root.position,pos):99;// Harvest every pickup, not just mission-critical fuses. Clear immediate threats first.
-let l=loot.filter(l=>!l.got).sort((a,b)=>dist(a,pos)-dist(b,pos))[0];let target=l||(!terminalReady?terminalPoint:(isFinal&&enemy?enemy.root.position:exit));if(ammo===0&&reserve)doReload();if(enemy&&distance<11.5&&ammo+reserve>0&&clearPath(pos,enemy.root.position,.12)){facing=angle(pos,enemy.root.position);fire();activity='Engaging approaching hostile';if(distance<3.6){move(pos,-Math.sin(facing)*2.5*dt,-Math.cos(facing)*2.5*dt);walking=true;}}else{const wp=waypoint(autoNav,pos,target);facing=angle(pos,wp);move(pos,Math.sin(facing)*3.8*dt,Math.cos(facing)*3.8*dt);walking=true;activity=l?({fuse:'Searching for '+level.parts.toLowerCase(),ammo:'Collecting ammunition',med:'Collecting medkit'}[l.type]||'Collecting supplies'):!terminalReady?'Activating the access console':isFinal&&enemy?'Securing the landing zone':'All supplies recovered · heading to '+level.exit.toLowerCase();}collect();}
+let l=loot.filter(l=>!l.got).sort((a,b)=>dist(a,pos)-dist(b,pos))[0];let target=l||(!terminalReady?terminalPoint:(isFinal&&enemy?enemy.root.position:exit));if(ammo===0&&reserve)doReload();if(enemy&&distance<11.5&&ammo+reserve>0&&clearPath(pos,enemy.root.position,.12)){facing=angle(pos,enemy.root.position);fire();activity='Engaging approaching hostile';if(distance<3.6){move(pos,-Math.sin(facing)*2.5*dt,-Math.cos(facing)*2.5*dt);walking=true;}}else{const wp=waypoint(autoNav,pos,target);facing=angle(pos,wp);const step=Math.min(3.8*dt,dist(pos,wp));move(pos,Math.sin(facing)*step,Math.cos(facing)*step);walking=true;activity=l?({fuse:'Searching for '+level.parts.toLowerCase(),ammo:'Collecting ammunition',med:'Collecting medkit'}[l.type]||'Collecting supplies'):!terminalReady?'Activating the access console':isFinal&&enemy?'Securing the landing zone':'All supplies recovered · heading to '+level.exit.toLowerCase();}collect();}
 else{let forward=(keys.has('w')?1:0)-(keys.has('s')?1:0),side=(keys.has('d')?1:0)-(keys.has('a')?1:0);if(forward||side){let n=Math.hypot(forward,side);move(pos,(Math.sin(facing)*forward-Math.cos(facing)*side)/n*3.8*dt,(Math.cos(facing)*forward+Math.sin(facing)*side)/n*3.8*dt);walking=true;}if(fireHeld||keys.has(' '))fire();if(loot.some(l=>!l.got&&dist(l,pos)<2.15))activity='Supply nearby — press Collect';else if(!terminalReady&&fuses===3&&dist(pos,terminalPoint)<2.3)activity='Access console nearby — press Collect';}
 player.root.rotation.y=facing+Math.PI;animate(player,walking,dt,combatTime>0||shot>0);if(walking)soundKind('step');
 if(combatTime>0&&shot>.42)player.arms[1].rotation.x+=.19*(shot-.42)/.08;
