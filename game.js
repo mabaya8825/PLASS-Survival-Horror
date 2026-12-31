@@ -26,9 +26,9 @@ try{const carried=new URLSearchParams(location.hash.slice(1)).get('checkpoint');
 const num=(v,d,min,max)=>Number.isFinite(v)?Math.max(min,Math.min(max,Math.floor(v))):d;
 const chapter=num(saved.chapter,1,1,CAMPAIGN.length),level=CAMPAIGN[chapter-1],isFinal=chapter===CAMPAIGN.length;
 const magSize=chapter>=13?18:chapter>=9?16:chapter>=5?14:12,weaponDamage=chapter>=13?3:chapter>=5?2:1,weaponName=chapter>=13?'Field repeater':chapter>=9?'Patrol carbine':chapter>=5?'Upgraded sidearm':'Sidearm';
-let transitionTime=0,transitioning=false,chapterCleared=false;
+const CHAPTER_DELAY=30;let transitionTime=0,transitionDeadline=0,transitioning=false,chapterCleared=false;
 function checkpoint(state){const data=JSON.stringify(state);try{localStorage.setItem(SAVE_KEY,data);}catch(e){}try{sessionStorage.setItem(SAVE_KEY,data);}catch(e){}}
-function clearCampaign(){try{localStorage.removeItem(SAVE_KEY);}catch(e){}try{sessionStorage.removeItem(SAVE_KEY);}catch(e){}const url=new URL(location.href);url.hash='';url.searchParams.delete('chapter');url.searchParams.set('build','7');location.replace(url.href);}
+function clearCampaign(){try{localStorage.removeItem(SAVE_KEY);}catch(e){}try{sessionStorage.removeItem(SAVE_KEY);}catch(e){}const url=new URL(location.href);url.hash='';url.searchParams.delete('chapter');url.searchParams.set('build','8');location.replace(url.href);}
 const scene=new T.Scene();scene.background=new T.Color(0x515d5b);scene.fog=new T.FogExp2(0x586764,.026);
 const palettes=[[0x515d5b,0x586764],[0x414d50,0x60777a],[0x655a4f,0x72645a],[0x574f5a,0x655869],[0x394c43,0x526c5a],[0x686d64,0x7c8174],[0x292927,0x484239],[0x252c30,0x39474a],[0x4a4e5a,0x70758a],[0x3b5752,0x78978d],[0x3a3f47,0x56606d],[0x4a646b,0x74939d],[0x4b535a,0x68757f],[0x493c3b,0x70574e],[0x3b4658,0x63788b]];
 scene.background.setHex(palettes[chapter-1][0]);scene.fog.color.setHex(palettes[chapter-1][1]);scene.fog.density=chapter===7||chapter===8?.034:.026;
@@ -268,15 +268,16 @@ function advance(){
  if(!chapterCleared||isFinal||transitioning)return;transitioning=true;
  const state={chapter:chapter+1,hp,ammo,reserve,med,auto,speed,totalKills:num(saved.totalKills,0,0,99999)+kills,totalLoot:num(saved.totalLoot,0,0,99999)+loot.filter(l=>l.got).length};
  checkpoint(state);
- const url=new URL(location.href);url.searchParams.set('build','7');url.searchParams.set('chapter',String(state.chapter));url.hash=new URLSearchParams({checkpoint:JSON.stringify(state)}).toString();
+ const url=new URL(location.href);url.searchParams.set('build','8');url.searchParams.set('chapter',String(state.chapter));url.hash=new URLSearchParams({checkpoint:JSON.stringify(state)}).toString();
  location.replace(url.href);
 }
 function end(win){
  if(ended)return;
  ended=true;paused=true;chapterCleared=win;
  if(win&&!isFinal){
+  transitionTime=CHAPTER_DELAY;transitionDeadline=last+CHAPTER_DELAY*1000;
   showModal('Chapter '+chapter+' complete','Next: '+CAMPAIGN[chapter].name+'. Your remaining health and supplies carry forward.',true);
-  if(auto){transitionTime=2.6;setTimeout(advance,2800);}
+  setTimeout(advance,CHAPTER_DELAY*1000);
  }else if(win){showModal('Campaign complete','You restored the last signal and reached extraction after 15 chapters.',true);}
  else showModal('Signal lost','The expedition was overwhelmed. Retry this chapter from its entry checkpoint.',true);
 }
@@ -297,7 +298,7 @@ function showModal(title,body,result=false){
  const next=result&&chapterCleared&&!isFinal;
  const totalKills=num(saved.totalKills,0,0,99999)+kills,totalLoot=num(saved.totalLoot,0,0,99999)+loot.filter(l=>l.got).length;
  $('modal').innerHTML='<h2>'+title+'</h2><p>'+body+'</p>'+
- (result?'<div class="slots"><div class="slot">'+level.parts+'<b>'+fuses+'/3</b></div><div class="slot">Threats cleared<b>'+(chapterCleared&&isFinal?totalKills:kills)+'</b></div><div class="slot">Items recovered<b>'+(chapterCleared&&isFinal?totalLoot:loot.filter(l=>l.got).length+'/'+loot.length)+'</b></div><div class="slot">Campaign<b>'+chapter+'/15</b></div></div><footer>'+(next?'<button id="nextchapter" class="active">Continue to Chapter '+(chapter+1)+'</button>'+(auto?'<span id="nextcount" role="status">Continuing automatically…</span>':''):'<button id="restart" class="active">'+(chapterCleared?'New campaign':'Retry chapter')+'</button>')+'</footer>':
+ (result?'<div class="slots"><div class="slot">'+level.parts+'<b>'+fuses+'/3</b></div><div class="slot">Threats cleared<b>'+(chapterCleared&&isFinal?totalKills:kills)+'</b></div><div class="slot">Items recovered<b>'+(chapterCleared&&isFinal?totalLoot:loot.filter(l=>l.got).length+'/'+loot.length)+'</b></div><div class="slot">Campaign<b>'+chapter+'/15</b></div></div><footer>'+(next?'<button id="nextchapter" class="active">Continue to Chapter '+(chapter+1)+'</button>'+('<span id="nextcount" role="status">Next chapter in '+CHAPTER_DELAY+' seconds…</span>'):'<button id="restart" class="active">'+(chapterCleared?'New campaign':'Retry chapter')+'</button>')+'</footer>':
  '<div class="slots"><div class="slot">'+weaponName+'<b>'+ammo+'/'+magSize+'</b></div><div class="slot">Reserve rounds<b>'+reserve+'</b></div><div class="slot">Medkits<b>'+med+'</b></div><div class="slot">'+level.parts+'<b>'+fuses+'/3</b></div></div><footer><button id="usemed">Use medkit</button><button id="closebag" class="active">Resume</button><button id="restart">Restart chapter</button><button id="newcampaign">New campaign</button></footer>');
  if(next){$('nextchapter').onclick=advance;}
  else if(result){$('restart').onclick=()=>chapterCleared?clearCampaign():location.reload();}
@@ -329,7 +330,7 @@ dam=Math.max(0,dam-dt);$('damage').style.opacity=dam*1.3;$('hp').textContent=hp;
 $('objective').textContent=fuses===3?(!terminalReady?'Activate access console':auto&&gathered<supplies.length?'Gather remaining supplies':isFinal&&foes.some(e=>e.active)?'Secure the landing zone':'Reach '+level.exit):'Recover '+level.parts.toLowerCase();
 $('mission').textContent=fuses===3&&terminalReady&&gathered===supplies.length?'All items recovered. Continue to exit.':level.parts+' '+fuses+'/3 · Supplies '+gathered+'/'+supplies.length;[...$('progress').children].forEach((i,k)=>i.classList.toggle('done',k<fuses));radar();
 }
-function frame(now){let real=Math.min((now-last)/1000,.12);last=now;if(transitionTime>0&&!transitioning){transitionTime-=real;if(transitionTime<=0)advance();}if(!paused&&!ended){let n=Math.max(1,Math.ceil(real*speed/.04));for(let i=0;i<n;i++)if(!ended)update(real*speed/n);}
+function frame(now){let real=Math.min((now-last)/1000,.12);last=now;if(transitionDeadline&&!transitioning){transitionTime=Math.max(0,(transitionDeadline-now)/1000);const countdown=$('nextcount');if(countdown)countdown.textContent='Next chapter in '+Math.ceil(transitionTime)+' seconds…';if(transitionTime<=0)advance();}if(!paused&&!ended){let n=Math.max(1,Math.ceil(real*speed/.04));for(let i=0;i<n;i++)if(!ended)update(real*speed/n);}
 let sx=Math.sin(facing),sz=Math.cos(facing);let desired=new T.Vector3(pos.x-sx*4.65-sz*1.18,2.65,pos.z-sz*4.65+sx*1.18);if(!clearPath(pos,desired,.20)||blocked(desired.x,desired.z,.20)){for(let a=.85;a>.20;a-=.12){let near=new T.Vector3(pos.x+(desired.x-pos.x)*a,2.65,pos.z+(desired.z-pos.z)*a);if(clearPath(pos,near,.20)&&!blocked(near.x,near.z,.20)){desired=near;break;}}}camera.position.lerp(desired,1-Math.pow(.002,real));if(blocked(camera.position.x,camera.position.z,.15))camera.position.copy(desired);let look=new T.Vector3(pos.x+sx*7-sz*.55,1.7,pos.z+sz*7+sx*.55);camera.lookAt(look);
 // Render-time effects remain visible even on accelerated autoplay.
 muzzleTime=Math.max(0,muzzleTime-real);
@@ -339,5 +340,5 @@ const targetFov=combatTime>0?48:60;
 camera.fov+=(targetFov-camera.fov)*(1-Math.pow(.016,real));camera.updateProjectionMatrix();
 for(let i=0;i<mistCount;i++){mistCoords[i*3]+=real*.35;if(mistCoords[i*3]>36)mistCoords[i*3]=-36;mistCoords[i*3+2]+=real*.10;if(mistCoords[i*3+2]>26)mistCoords[i*3+2]=-64;}mistGeo.attributes.position.needsUpdate=true;for(let l of lanterns)l.o.intensity=l.base*(.92+.08*Math.sin(now*.004+l.phase));
 renderer.render(scene,camera);requestAnimationFrame(frame);}
-$('chapterlabel').textContent='CHAPTER '+String(chapter).padStart(2,'0')+' / 15 · '+level.name.toUpperCase();$('maplabel').textContent='AREA MAP';$('weaponlabel').textContent=weaponName;$('speed').textContent=speed+'×';setAuto(auto);$('hp').textContent=hp;$('ammo').textContent=ammo;$('reserve').textContent='/ '+reserve;camera.position.set(-1,3.2,26);radar();requestAnimationFrame(frame);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});window.__gameStatus=()=>({chapter,level:level.name,chapterCleared,transitioning,terminalReady,hp,ammo,reserve,med,kills,fuses,auto,paused,ended,loot:{collected:loot.filter(l=>l.got).length,total:loot.length,remaining:loot.filter(l=>!l.got).map(l=>l.type)},combat:{particles:hitParticles.length,fallen:foes.filter(e=>!e.active).length,muzzle:flash.visible},pos:{x:pos.x,z:pos.z}});
+$('chapterlabel').textContent='CHAPTER '+String(chapter).padStart(2,'0')+' / 15 · '+level.name.toUpperCase();$('maplabel').textContent='AREA MAP';$('weaponlabel').textContent=weaponName;$('speed').textContent=speed+'×';setAuto(auto);$('hp').textContent=hp;$('ammo').textContent=ammo;$('reserve').textContent='/ '+reserve;camera.position.set(-1,3.2,26);radar();requestAnimationFrame(frame);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});window.__gameStatus=()=>({chapter,level:level.name,chapterCleared,transitioning,transitionTime,terminalReady,hp,ammo,reserve,med,kills,fuses,auto,paused,ended,loot:{collected:loot.filter(l=>l.got).length,total:loot.length,remaining:loot.filter(l=>!l.got).map(l=>l.type)},combat:{particles:hitParticles.length,fallen:foes.filter(e=>!e.active).length,muzzle:flash.visible},pos:{x:pos.x,z:pos.z}});
 })();
